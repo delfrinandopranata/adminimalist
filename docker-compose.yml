@@ -2,10 +2,11 @@ services:
   db:
     image: postgres:16-alpine
     environment: { POSTGRES_USER: adm, POSTGRES_PASSWORD: adm, POSTGRES_DB: adminimalist }
-    ports: ["5432:5432"]
+    ports: ["${DB_PORT:-5432}:5432"]
     healthcheck: { test: ["CMD", "pg_isready", "-U", "adm"], interval: 2s, retries: 20 }
     volumes: [pgdata:/var/lib/postgresql/data]
   migrate:
+    image: adminimalist-worker:${TAG:-local}
     build: { context: ., target: worker }
     command: ["npx", "tsx", "scripts/seed.ts"]
     environment: &env
@@ -13,15 +14,17 @@ services:
       DATABASE_ADMIN_URL: postgres://adm:adm@db:5432/adminimalist
       APP_DB_ROLE: adm_app
       APP_DB_PASSWORD: adm_app
-      NEXTAUTH_URL: http://localhost:3000
+      NEXTAUTH_URL: http://localhost:${WEB_PORT:-3000}
       NEXTAUTH_SECRET: local-dev-only-secret-change-me
     depends_on: { db: { condition: service_healthy } }
   web:
+    image: adminimalist-web:${TAG:-local}
     build: { context: ., target: web }
     environment: *env
-    ports: ["3000:3000"]
+    ports: ["${WEB_PORT:-3000}:3000"]
     depends_on: { migrate: { condition: service_completed_successfully } }
   worker:
+    image: adminimalist-worker:${TAG:-local}
     build: { context: ., target: worker }
     environment: *env
     depends_on: { migrate: { condition: service_completed_successfully } }

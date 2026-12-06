@@ -173,7 +173,10 @@ test("form builder: create, preview, publish a new app, then submit it as an emp
     await page.selectOption("select[name=scope]", scope);
     await page.fill("input[name=field]", field);
     if (scope === "record" || scope === "field") await page.check("input[name=own]"); else await page.uncheck("input[name=own]");
+    const rows = page.locator(".card", { has: page.locator("h2", { hasText: "Policies" }) }).locator("tbody tr", { hasText: slug });
+    const before = await rows.count();
     await page.click("button:has-text('Add policy')");
+    await expect(rows).toHaveCount(before + 1);                                              // wait for the round trip
     await expect(page.locator(".error")).toHaveCount(0);
   }
   await login(page, "alice@acme.test");

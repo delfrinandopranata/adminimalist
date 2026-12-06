@@ -1,7 +1,9 @@
+# syntax=docker/dockerfile:1
 FROM node:22-alpine AS deps
 WORKDIR /app
 COPY package.json package-lock.json ./
-RUN npm ci
+# Optional extra CA (for builds behind a TLS-inspecting proxy): docker build --secret id=ca,src=/path/ca.crt
+RUN --mount=type=secret,id=ca,required=false NODE_EXTRA_CA_CERTS=/run/secrets/ca npm ci
 
 FROM deps AS build
 COPY . .
