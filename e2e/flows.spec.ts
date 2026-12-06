@@ -56,7 +56,10 @@ test("Expense Request: submit, approve, pay — hidden bank account never shown 
   await page.goto("/t/acme/a/expenses/reports?state=approved");
   await expect(page.locator("h2", { hasText: "Spend by category" })).toBeVisible();
   await expect(page.locator("td", { hasText: "approved" }).first()).toBeVisible();   // report shows resulting status
+  const exportRows = page.locator("[data-testid=export-row]");
+  const before = await exportRows.count();
   await page.click("button:has-text('Generate CSV export')");
+  await expect(exportRows).toHaveCount(Math.min(before + 1, 20));                       // our request is now the newest row
   const link = page.locator("[data-testid=export-row]").first().locator("a", { hasText: "Download" });
   await expect(async () => { await page.reload(); await expect(link).toBeVisible({ timeout: 500 }); }).toPass({ timeout: 20000 });
   const csv = await page.request.get((await link.getAttribute("href"))!);
