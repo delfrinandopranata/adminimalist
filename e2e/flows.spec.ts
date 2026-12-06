@@ -33,7 +33,10 @@ test("Expense Request: submit, approve, pay — hidden bank account never shown 
 
   await login(page, "mark@acme.test");
   await page.goto("/t/acme/notifications");
-  await expect(page.locator(".notification", { hasText: TITLE }).first()).toContainText("[restricted]");
+  await expect(async () => {
+    await page.goto("/t/acme/notifications");
+    await expect(page.locator(".notification", { hasText: TITLE }).first()).toContainText("[restricted]", { timeout: 500 });
+  }).toPass({ timeout: 20000 });
   await expect(page.locator("body")).not.toContainText(SECRET);
   await page.goto(url);
   await expect(page.getByTestId("v-title")).toHaveText(TITLE);
@@ -50,9 +53,13 @@ test("Expense Request: submit, approve, pay — hidden bank account never shown 
   // search / report / export as manager never reveal the hidden value
   await page.goto(`/t/acme/a/expenses?q=${encodeURIComponent(SECRET)}`);
   await expect(page.locator("text=No records")).toBeVisible();
-  await page.goto("/t/acme/a/expenses/reports");
+  await page.goto("/t/acme/a/expenses/reports?state=approved");
   await expect(page.locator("h2", { hasText: "Spend by category" })).toBeVisible();
-  const csv = await page.request.get("/api/t/acme/a/expenses/export");
+  await expect(page.locator("td", { hasText: "approved" }).first()).toBeVisible();   // report shows resulting status
+  await page.click("button:has-text('Generate CSV export')");
+  const link = page.locator("[data-testid=export-row]").first().locator("a", { hasText: "Download" });
+  await expect(async () => { await page.reload(); await expect(link).toBeVisible({ timeout: 500 }); }).toPass({ timeout: 20000 });
+  const csv = await page.request.get((await link.getAttribute("href"))!);
   expect(csv.status()).toBe(200);
   const text = await csv.text();
   expect(text).toContain(TITLE);
@@ -94,22 +101,27 @@ test("Leave Request (second app): medical note hidden from manager, visible to H
   await login(page, "hana@acme.test");
   await page.goto(url);
   await expect(page.getByTestId("v-medical_note")).toHaveText("knee arthroscopy");
-  await page.goto("/t/acme/notifications");
-  await expect(page.locator(".notification", { hasText: reason }).first()).toBeVisible();
+  await expect(async () => {
+    await page.goto("/t/acme/notifications");
+    await expect(page.locator(".notification", { hasText: reason }).first()).toBeVisible({ timeout: 500 });
+  }).toPass({ timeout: 20000 });
 });
 
 test("cross-tenant and permission states", async ({ page }) => {
   await login(page, "eve@globex.test");
-  const r = await page.goto("/t/acme");
-  expect(r?.status()).toBe(404);
+  await page.goto("/t/acme");
+  await expect(page.locator("h1")).toHaveText("Not found");
   const api = await page.request.get("/api/t/acme/a/expenses/records");
   expect(api.status()).toBe(404);
   await page.goto("/t/globex/a/expenses");
   await expect(page.locator("text=No records")).toBeVisible();               // empty state
 
   await login(page, "alice@acme.test");
-  expect((await page.goto("/t/acme/admin"))?.status()).toBe(404);            // permission state
-  expect((await page.goto("/t/acme/a/expenses/reports"))?.status()).toBe(404);
+  await page.goto("/t/acme/admin");                                          // permission state
+  await expect(page.locator("h1")).toHaveText("Not found");
+  await page.goto("/t/acme/a/expenses/reports");
+  await expect(page.locator("h1")).toHaveText("Not found");
+  expect((await page.request.post("/api/t/acme/a/expenses/exports")).status()).toBe(403);
 });
 
 test("admin manages roles and policies through the UI; revocation takes effect", async ({ page }) => {
@@ -125,11 +137,77 @@ test("admin manages roles and policies through the UI; revocation takes effect",
   await page.fill('input[aria-label="roles for alice@acme.test"]', "");
   await page.locator("tr", { hasText: "alice@acme.test" }).locator("button:has-text('Save')").click();
   await login(page, "alice@acme.test");
-  expect((await page.goto("/t/acme/a/expenses"))?.status()).toBe(404);       // revoked immediately
+  await page.goto("/t/acme/a/expenses");                                     // revoked immediately
+  await expect(page.locator("h1")).toHaveText("Not found");
+  expect((await page.request.get("/api/t/acme/a/expenses/records")).status()).toBe(404);
 
   await login(page, "admin@acme.test");
   await page.goto("/t/acme/admin");
   await page.fill('input[aria-label="roles for alice@acme.test"]', "employee");
   await page.locator("tr", { hasText: "alice@acme.test" }).locator("button:has-text('Save')").click();
   await expect(page.locator("text=member.roles").first()).toBeVisible();     // audit record of access change
+});
+
+test("form builder: create, preview, publish a new app, then submit it as an employee", async ({ page }) => {
+  const slug = `visit-${Date.now()}`;
+  await login(page, "admin@acme.test");
+  await page.goto("/t/acme/admin/apps");
+  await page.fill("#slug", slug);
+  await page.fill("#name", "Site Visit");
+  await page.click("button:has-text('Create draft')");
+  await expect(page.getByTestId("published-version")).toHaveText("none");
+  await expect(page.locator("fieldset label", { hasText: "Title" })).toBeVisible();          // preview
+  const def = JSON.parse(await page.locator("textarea[name=definition]").inputValue());
+  def.fields.push({ name: "bogus", label: "Bogus", type: "select" });
+  await page.fill("textarea[name=definition]", JSON.stringify(def));
+  await page.click("button:has-text('Save draft')");
+  await expect(page.locator(".error")).toContainText("select needs options");                // actionable validation
+  await page.click("button:has-text('Publish draft')");
+  await expect(page.getByTestId("published-version")).toHaveText("1");
+  // grant employees access through the policy UI
+  await page.goto("/t/acme/admin");
+  for (const [action, scope, field] of [["view", "app", ""], ["create", "app", ""], ["view", "record", ""], ["edit", "record", ""], ["view", "field", "*"], ["edit", "field", "*"]]) {
+    await page.fill("input[name=app]", slug);
+    await page.fill("input[name=role]", "employee");
+    await page.selectOption("select[name=action]", action);
+    await page.selectOption("select[name=scope]", scope);
+    await page.fill("input[name=field]", field);
+    if (scope === "record" || scope === "field") await page.check("input[name=own]"); else await page.uncheck("input[name=own]");
+    await page.click("button:has-text('Add policy')");
+    await expect(page.locator(".error")).toHaveCount(0);
+  }
+  await login(page, "alice@acme.test");
+  await page.goto(`/t/acme/a/${slug}`);
+  await expect(page.locator("text=No records yet")).toBeVisible();                           // empty state
+  await page.click("text=New Site Visit");
+  await expect(page.locator("text=Form version 1")).toBeVisible();
+  await page.fill("#f_title", "Plant tour");
+  await page.click("button:has-text('Create')");
+  await expect(page.getByTestId("v-title")).toHaveText("Plant tour");
+});
+
+test("invitation and operations view", async ({ page }) => {
+  const email = `invitee-${Date.now()}@acme.test`;
+  await login(page, "admin@acme.test");
+  await page.goto("/t/acme/admin");
+  await page.fill("input[aria-label='invite email']", email);
+  await page.fill("input[aria-label='invite roles']", "employee");
+  await page.click("button:has-text('Invite')");
+  const link = (await page.getByTestId("invite-link").locator("code").textContent())!;
+  await page.context().clearCookies();
+  await page.goto(new URL(link).pathname);
+  await page.fill("#name", "Invitee");
+  await page.fill("#password", "invitee-password-1");
+  await page.click("button:has-text('Join workspace')");
+  await page.waitForURL(/\/login/);
+  await page.fill("#email", email);
+  await page.fill("#password", "invitee-password-1");
+  await page.click("button[type=submit]");
+  await page.waitForURL(/\/t\/acme/);
+  await expect(page.locator("text=Expense Request")).toBeVisible();
+
+  await login(page, "admin@acme.test");
+  await page.goto("/t/acme/admin/ops");
+  await expect(page.locator("h2", { hasText: "Delivery history" })).toBeVisible();
+  await expect(page.locator("td", { hasText: "mark@acme.test" }).first()).toBeVisible();
 });

@@ -1,5 +1,5 @@
 import pg from "pg";
-import { processOne } from "./jobs";
+import { expireExports, processOne } from "./jobs";
 import { log } from "../src/lib/log";
 
 // Separate worker process: claims jobs with SKIP LOCKED so multiple workers are safe.
@@ -10,7 +10,12 @@ process.on("SIGINT", () => { stopping = true; });
 
 async function main() {
   log("info", "worker started");
+  let lastSweep = 0;
   while (!stopping) {
+    if (Date.now() - lastSweep > 60_000) {
+      lastSweep = Date.now();
+      await expireExports(pool).catch((e) => log("error", "retention sweep failed", { error: String(e?.message ?? e) }));
+    }
     const did = await processOne(pool).catch((e) => { log("error", "worker loop error", { error: String(e?.message ?? e) }); return false; });
     if (!did) await new Promise((r) => setTimeout(r, Number(process.env.WORKER_POLL_MS ?? 500)));
   }

@@ -142,8 +142,9 @@ export async function seedDemo(c: pg.Client | pg.PoolClient) {
   const addApp = async (tenant: string, slug: string, name: string, config: AppConfig, policies: P[]) => {
     const ex = await c.query("SELECT id FROM apps WHERE tenant_id=$1 AND slug=$2", [tenants[tenant], slug]);
     if (ex.rowCount) { apps[`${tenant}/${slug}`] = ex.rows[0].id; return; }
-    const r = await c.query("INSERT INTO apps(tenant_id, slug, name, config) VALUES ($1,$2,$3,$4) RETURNING id", [tenants[tenant], slug, name, config]);
+    const r = await c.query("INSERT INTO apps(tenant_id, slug, name, config, published_version) VALUES ($1,$2,$3,$4,1) RETURNING id", [tenants[tenant], slug, name, config]);
     const appId = r.rows[0].id;
+    await c.query("INSERT INTO app_versions(tenant_id, app_id, version, config) VALUES ($1,$2,1,$3)", [tenants[tenant], appId, config]);
     apps[`${tenant}/${slug}`] = appId;
     for (const p of policies) {
       const cond: Record<string, unknown> = {};

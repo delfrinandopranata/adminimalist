@@ -1,5 +1,6 @@
+import Link from "next/link";
 import { requireUser } from "@/lib/auth";
-import { addComment, getApp, getRecord, listComments, transition, updateRecord, withCtx } from "@/lib/service";
+import { addComment, getApp, getRecord, listComments, transition, updateRecord, withCtx, workflowHistory } from "@/lib/service";
 import { act, guard } from "@/lib/pages";
 import { ErrorBox, FieldInput, formInput } from "@/components/FieldInput";
 
@@ -16,7 +17,7 @@ export default async function RecordPage({ params, searchParams }: P) {
   const here = `/t/${tenant}/a/${slug}/r/${id}`;
   const d = await guard(() => withCtx(tenant, uid, async (ctx) => {
     const app = await getApp(ctx, slug);
-    return { app, rec: await getRecord(ctx, app, id), comments: await listComments(ctx, app, id) };
+    return { app, rec: await getRecord(ctx, app, id), comments: await listComments(ctx, app, id), history: await workflowHistory(ctx, app, id) };
   }));
   const { rec, app } = d;
   const editable = rec.can.editable;
@@ -27,7 +28,7 @@ export default async function RecordPage({ params, searchParams }: P) {
   }
   async function move(fd: FormData) {
     "use server";
-    await run(here, tenant, async (ctx) => { const a = await getApp(ctx, slug); await transition(ctx, a, id, String(fd.get("transition"))); });
+    await run(here, tenant, async (ctx) => { const a = await getApp(ctx, slug); await transition(ctx, a, id, String(fd.get("transition")), String(fd.get("_state"))); });
   }
   async function comment(fd: FormData) {
     "use server";
@@ -36,7 +37,7 @@ export default async function RecordPage({ params, searchParams }: P) {
   const title = String(rec.data[app.config.title_field] ?? app.name);
   return (
     <>
-      <p><a href={`/t/${tenant}/a/${slug}`}>← {app.name}</a></p>
+      <p><Link href={`/t/${tenant}/a/${slug}`}>← {app.name}</Link></p>
       <h1>{title} <span className="badge" data-testid="state">{rec.state}</span></h1>
       <ErrorBox error={error} />
       <div className="card">
@@ -45,6 +46,7 @@ export default async function RecordPage({ params, searchParams }: P) {
         </tbody></table>
         {rec.can.transitions.length > 0 && (
           <form action={move}>
+            <input type="hidden" name="_state" value={rec.state} />
             {rec.can.transitions.map((t) => <button key={t.name} type="submit" name="transition" value={t.name}>{t.label}</button>)}
           </form>)}
       </div>
@@ -55,6 +57,11 @@ export default async function RecordPage({ params, searchParams }: P) {
           {rec.fields.filter((f) => rec.can.editable.includes(f.name)).map((f) => <FieldInput key={f.name} f={f} value={rec.data[f.name]} />)}
           <button type="submit">Save</button>
         </form>)}
+      <div className="card">
+        <h2>History</h2>
+        <table><tbody>{d.history.map((h, i) => <tr key={i}><td>{new Date(h.created_at).toISOString().replace("T", " ").slice(0, 19)}</td><td>{h.actor}</td><td>{h.transition}</td><td>{h.from_state ?? "—"} → {h.to_state}</td></tr>)}</tbody></table>
+        <p className="muted">Form version {rec.form_version}</p>
+      </div>
       <div className="card">
         <h2>Comments</h2>
         {d.comments.map((c) => <p key={c.id}><strong>{c.author}</strong>: {c.body}</p>)}

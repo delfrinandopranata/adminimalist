@@ -1,25 +1,37 @@
 import { requireUser } from "@/lib/auth";
-import { addMember, addPolicy, deletePolicy, listAudit, listMembers, listPolicies, setRoles, withCtx } from "@/lib/service";
+import Link from "next/link";
+import { addPolicy, deletePolicy, invite, listAudit, listInvitations, listMembers, listPolicies, revokeInvitation, setMemberStatus, setRoles, withCtx } from "@/lib/service";
 import { act, guard } from "@/lib/pages";
 import { ErrorBox } from "@/components/FieldInput";
 
 export const dynamic = "force-dynamic";
 const roles = (s: FormDataEntryValue | null) => String(s ?? "").split(",").map((x) => x.trim()).filter(Boolean);
 
-export default async function Admin({ params, searchParams }: { params: Promise<{ tenant: string }>; searchParams: Promise<{ error?: string }> }) {
+export default async function Admin({ params, searchParams }: { params: Promise<{ tenant: string }>; searchParams: Promise<{ error?: string; invited?: string }> }) {
   const { tenant } = await params;
-  const { error } = await searchParams;
+  const { error, invited } = await searchParams;
   const uid = await requireUser();
   const here = `/t/${tenant}/admin`;
-  const d = await guard(() => withCtx(tenant, uid, async (ctx) => ({ members: await listMembers(ctx), policies: await listPolicies(ctx), audit: await listAudit(ctx) })));
+  const d = await guard(() => withCtx(tenant, uid, async (ctx) => ({ members: await listMembers(ctx), invitations: await listInvitations(ctx), policies: await listPolicies(ctx), audit: await listAudit(ctx) })));
 
   async function saveRoles(fd: FormData) {
     "use server";
     await act(here, async () => { await withCtx(tenant, await requireUser(), (ctx) => setRoles(ctx, String(fd.get("user")), roles(fd.get("roles")))); });
   }
-  async function invite(fd: FormData) {
+  async function sendInvite(fd: FormData) {
     "use server";
-    await act(here, async () => { await withCtx(tenant, await requireUser(), (ctx) => addMember(ctx, String(fd.get("email")), roles(fd.get("roles")))); });
+    await act(here, async () => {
+      const r = await withCtx(tenant, await requireUser(), (ctx) => invite(ctx, String(fd.get("email")), roles(fd.get("roles"))));
+      return `${here}?invited=${encodeURIComponent(r.link)}`;
+    });
+  }
+  async function setStatus(fd: FormData) {
+    "use server";
+    await act(here, async () => { await withCtx(tenant, await requireUser(), (ctx) => setMemberStatus(ctx, String(fd.get("user")), fd.get("status") === "active" ? "active" : "deactivated")); });
+  }
+  async function revoke(fd: FormData) {
+    "use server";
+    await act(here, async () => { await withCtx(tenant, await requireUser(), (ctx) => revokeInvitation(ctx, String(fd.get("id")))); });
   }
   async function newPolicy(fd: FormData) {
     "use server";
@@ -38,13 +50,21 @@ export default async function Admin({ params, searchParams }: { params: Promise<
   return (
     <>
       <h1>Administration</h1>
+      <p><Link href={`${here}/apps`}>Apps &amp; forms</Link> · <Link href={`${here}/ops`}>Operations</Link></p>
       <ErrorBox error={error} />
+      {invited && <div className="card" data-testid="invite-link">Invitation sent. Link (shown once): <code>{invited}</code></div>}
       <div className="card"><h2>Members</h2>
-        <table><thead><tr><th>Email</th><th>Roles (comma separated)</th></tr></thead><tbody>
+        <table><thead><tr><th>Email</th><th>Roles (comma separated)</th><th>Status</th></tr></thead><tbody>
           {d.members.map((m) => <tr key={m.id}><td>{m.email}</td><td>
-            <form className="row" action={saveRoles}><input type="hidden" name="user" value={m.id} /><input name="roles" aria-label={`roles for ${m.email}`} defaultValue={m.roles.join(", ")} /><button type="submit">Save</button></form></td></tr>)}
+            <form className="row" action={saveRoles}><input type="hidden" name="user" value={m.id} /><input name="roles" aria-label={`roles for ${m.email}`} defaultValue={m.roles.join(", ")} /><button type="submit">Save</button></form></td>
+            <td><form action={setStatus}><input type="hidden" name="user" value={m.id} /><input type="hidden" name="status" value={m.status === "active" ? "deactivated" : "active"} />
+              {m.status} <button type="submit">{m.status === "active" ? "Deactivate" : "Reactivate"}</button></form></td></tr>)}
         </tbody></table>
-        <form className="row" action={invite}><input name="email" placeholder="existing user email" /><input name="roles" placeholder="roles" /><button type="submit">Add member</button></form>
+        <h3>Invitations</h3>
+        <form className="row" action={sendInvite}><input name="email" placeholder="email" aria-label="invite email" /><input name="roles" placeholder="roles" aria-label="invite roles" /><button type="submit">Invite</button></form>
+        <table><tbody>{d.invitations.map((i) => <tr key={i.id}><td>{i.email}</td><td>{i.roles.join(", ")}</td>
+          <td>{i.accepted_at ? "accepted" : i.revoked_at ? "revoked" : new Date(i.expires_at) < new Date() ? "expired" : "pending"}</td>
+          <td>{!i.accepted_at && !i.revoked_at && <form action={revoke}><input type="hidden" name="id" value={i.id} /><button type="submit">Revoke</button></form>}</td></tr>)}</tbody></table>
       </div>
       <div className="card"><h2>Policies</h2>
         <p className="muted">Deny by default. A matching deny always wins. Editing also requires viewing.</p>

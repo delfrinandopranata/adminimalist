@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { requireUser } from "@/lib/auth";
 import { createRecord, getApp, HttpError, withCtx } from "@/lib/service";
 import { act, guard } from "@/lib/pages";
@@ -21,7 +22,7 @@ export default async function NewRecord({ params, searchParams }: P) {
     const user = await requireUser();
     await act(`${base}/new`, () => withCtx(tenant, user, async (ctx) => {
       const app = await getApp(ctx, slug);
-      const v = await createRecord(ctx, app, formInput(fd, d.fields.map((f) => f.name)));
+      const v = await createRecord(ctx, app, formInput(fd, d.fields.map((f) => f.name)), String(fd.get("_idem") ?? "") || undefined);
       return `${base}/r/${v.id}`;
     }));
   }
@@ -29,7 +30,10 @@ export default async function NewRecord({ params, searchParams }: P) {
     <>
       <h1>New {d.app.name}</h1>
       <ErrorBox error={error} />
+      <p className="muted">Form version {d.app.version}</p>
       <form className="card" action={save}>
+        {/* one key per rendered form: double-submits and retries create a single record */}
+        <input type="hidden" name="_idem" value={randomUUID()} />
         {d.fields.map((f) => <FieldInput key={f.name} f={f} />)}
         <button type="submit">Create</button>
       </form>

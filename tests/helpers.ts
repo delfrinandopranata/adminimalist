@@ -14,7 +14,7 @@ export async function as<T>(who: keyof typeof USERS, tenant: string, fn: (ctx: C
 /** Starts the real worker process against the test database. */
 export function startWorker(): ChildProcess {
   return spawn(process.execPath, ["--import", "tsx", "worker/index.ts"], {
-    env: { ...process.env, WORKER_POLL_MS: "100", LOG_SILENT: "1" }, stdio: "inherit",
+    env: { ...process.env, WORKER_POLL_MS: "50", LOG_SILENT: "1", JOB_MAX_ATTEMPTS: "3", JOB_BACKOFF_MS: "50" }, stdio: "inherit",
   });
 }
 export async function drainJobs(timeoutMs = 20000) {

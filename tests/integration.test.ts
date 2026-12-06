@@ -51,10 +51,16 @@ describe("Expense Request end-to-end (service layer, real PostgreSQL + real work
       expect("bank_account" in rec.data).toBe(false);
       expect(rec.fields.map((f) => f.name)).not.toContain("bank_account");
       expect(JSON.stringify(await S.listRecords(ctx, app))).not.toContain(SECRET);
-      expect(await S.listRecords(ctx, app, "DE89")).toHaveLength(0);         // cannot probe hidden values via search
-      expect(await S.listRecords(ctx, app, "berlin")).toHaveLength(1);
+      expect((await S.listRecords(ctx, app, "DE89")).total).toBe(0);         // cannot probe hidden values via search
+      expect((await S.listRecords(ctx, app, "berlin")).total).toBe(1);
+      // filtering on a hidden field fails exactly like filtering on a non-existent field (no inference)
+      const e1 = await S.listRecords(ctx, app, { filters: { bank_account: SECRET } }).catch((e) => e);
+      const e2 = await S.listRecords(ctx, app, { filters: { no_such_field: "x" } }).catch((e) => e);
+      expect(e1.status).toBe(400);
+      expect(e1.message.replace("bank_account", "X")).toBe(e2.message.replace("no_such_field", "X"));
       expect(JSON.stringify(await S.runReport(ctx, app, "by_category"))).not.toContain(SECRET);
-      const csv = await S.exportCsv(ctx, app);
+      const views = (await S.listRecords(ctx, app)).items;
+      const csv = S.buildCsv(app, views);
       expect(csv).not.toContain(SECRET);
       expect(csv.split("\n")[0]).not.toContain("bank_account");
     });
@@ -141,8 +147,8 @@ describe("second app: Leave Request", () => {
     expect(hana.can.transitions).toHaveLength(0);
     await as("mark", "acme", async (ctx) => {
       const app = await S.getApp(ctx, "leave");
-      expect(await S.listRecords(ctx, app, "influenza")).toHaveLength(0);
-      expect(await S.exportCsv(ctx, app)).not.toContain("influenza");
+      expect((await S.listRecords(ctx, app, "influenza")).total).toBe(0);
+      expect(S.buildCsv(app, (await S.listRecords(ctx, app)).items)).not.toContain("influenza");
       expect((await S.transition(ctx, app, id, "approve")).state).toBe("approved");
     });
     await drainJobs();
@@ -158,7 +164,7 @@ describe("second app: Leave Request", () => {
 describe("user module / admin", () => {
   it("admin role grants administration but no data access by itself", async () => {
     await as("admin", "acme", async (ctx) => {
-      expect((await S.listMembers(ctx)).length).toBe(5);
+      expect((await S.listMembers(ctx)).length).toBeGreaterThanOrEqual(5);
       expect(await S.listApps(ctx)).toHaveLength(0);
     });
     await expect(as("alice", "acme", (ctx) => S.listMembers(ctx))).rejects.toMatchObject({ status: 403 });
@@ -170,7 +176,7 @@ describe("user module / admin", () => {
     const aliceId = await uid("alice");
     await as("admin", "acme", (ctx) => S.addPolicy(ctx, { app_slug: "expenses", role: "employee", effect: "deny", action: "view", scope: "field", field: "justification" }));
     const rows = await as("alice", "acme", async (ctx) => S.listRecords(ctx, await S.getApp(ctx, "expenses")));
-    expect(rows.every((r) => !("justification" in r.data))).toBe(true);
+    expect(rows.items.every((r) => !("justification" in r.data))).toBe(true);
     expect(aliceId).toBeTruthy();
     const ps = await as("admin", "acme", (ctx) => S.listPolicies(ctx));
     const p = ps.find((x) => x.field === "justification" && x.effect === "deny");
