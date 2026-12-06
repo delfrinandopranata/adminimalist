@@ -1,12 +1,5 @@
-import { pool } from "@/lib/db";
-
+// Liveness: the web process is up. Does not touch dependencies (avoid restart storms on DB blips).
 export const dynamic = "force-dynamic";
-export async function GET() {
-  try {
-    await pool().query("SELECT 1");
-    const q = await pool().query("SELECT count(*) FILTER (WHERE status='pending')::int AS pending, count(*) FILTER (WHERE status='dead')::int AS dead FROM jobs");
-    return Response.json({ ok: true, db: "up", jobs: q.rows[0] });
-  } catch {
-    return Response.json({ ok: false, db: "down" }, { status: 503 });
-  }
+export function GET() {
+  return Response.json({ ok: true, service: "web", commit: process.env.GIT_SHA ?? "unknown" });
 }

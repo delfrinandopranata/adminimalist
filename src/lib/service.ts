@@ -102,8 +102,15 @@ export function redact(policy: Policy, app: App, row: Row): View {
   };
 }
 
+// In-process policy evaluation over an app's records; the supported size per app is bounded (see docs/operations.md).
+export const MAX_RECORDS_PER_APP = Number(process.env.MAX_RECORDS_PER_APP ?? 20000);
 export async function visibleRows(c: pg.PoolClient, policy: Policy, app: App): Promise<Row[]> {
-  const r = await c.query("SELECT * FROM records WHERE app_id=$1 ORDER BY created_at DESC, id LIMIT 20000", [app.id]);
+  const r = await c.query("SELECT * FROM records WHERE app_id=$1 ORDER BY created_at DESC, id LIMIT $2", [app.id, MAX_RECORDS_PER_APP + 1]);
+  if (r.rowCount! > MAX_RECORDS_PER_APP) {
+    // Never return a silently truncated (and therefore wrong) list, total, aggregate, or export.
+    log("error", "app exceeds supported record count", { app: app.slug });
+    throw new HttpError(503, "This app has more records than this deployment supports; contact your operator");
+  }
   return (r.rows as Row[]).filter((row) => policy.canViewRecord(row));
 }
 
