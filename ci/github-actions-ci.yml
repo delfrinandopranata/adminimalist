@@ -1,0 +1,50 @@
+name: CI
+on:
+  push: { branches: ["**"] }
+  pull_request: {}
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_USER: adm, POSTGRES_PASSWORD: adm, POSTGRES_DB: adminimalist }
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U adm" --health-interval 2s --health-retries 30
+    env:
+      DATABASE_URL: postgres://adm_app:adm_app@localhost:5432/adminimalist
+      DATABASE_ADMIN_URL: postgres://adm:adm@localhost:5432/adminimalist
+      TEST_DATABASE_URL: postgres://adm_app:adm_app@localhost:5432/adminimalist_test
+      TEST_DATABASE_ADMIN_URL: postgres://adm:adm@localhost:5432/adminimalist_test
+      NEXTAUTH_URL: http://localhost:3000
+      NEXTAUTH_SECRET: ci-only-secret
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm audit --omit=dev --audit-level=high
+      - run: PGPASSWORD=adm psql -h localhost -U adm -d adminimalist -c "CREATE DATABASE adminimalist_test"
+      - run: npm test
+      - run: npm run build
+      - run: npm run seed
+      - run: npx playwright install --with-deps chromium
+      - name: e2e against real web + worker
+        run: |
+          npm start > web.log 2>&1 &
+          npm run worker > worker.log 2>&1 &
+          for i in $(seq 1 60); do curl -sf localhost:3000/api/health && break; sleep 1; done
+          npm run test:e2e
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with: { name: logs, path: "*.log\ntest-results" }
+  secrets:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - uses: gitleaks/gitleaks-action@v2
+        env: { GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}" }

@@ -7,7 +7,7 @@ export async function GET(req: Request, { params }: P) {
   const { tenant, app } = await params;
   const q = new URL(req.url).searchParams.get("q") ?? "";
   return api(async () => withCtx(tenant, await currentUserId(), async (ctx) =>
-    ({ records: (await listRecords(ctx, await getApp(ctx, app), q)).map(({ fields: _f, ...v }) => v) })));
+    ({ records: (await listRecords(ctx, await getApp(ctx, app), q)).map((v) => ({ ...v, fields: undefined })) })));
 }
 export async function POST(req: Request, { params }: P) {
   const { tenant, app } = await params;

@@ -1,0 +1,24 @@
+FROM node:22-alpine AS deps
+WORKDIR /app
+COPY package.json package-lock.json ./
+RUN npm ci
+
+FROM deps AS build
+COPY . .
+RUN npm run build
+
+# Web image: Next.js standalone server
+FROM node:22-alpine AS web
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --from=build /app/.next/standalone ./
+COPY --from=build /app/.next/static ./.next/static
+USER node
+EXPOSE 3000
+CMD ["node", "server.js"]
+
+# Worker + migration image: runs TypeScript directly via tsx
+FROM deps AS worker
+COPY . .
+USER node
+CMD ["npx", "tsx", "worker/index.ts"]

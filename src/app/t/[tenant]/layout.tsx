@@ -14,6 +14,7 @@ export default async function TenantLayout({ children, params }: { children: Rea
         <a href={`/t/${tenant}/notifications`}>Notifications</a>
         {info.admin && <a href={`/t/${tenant}/admin`}>Admin</a>}
         <span style={{ flex: 1 }} />
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages -- API route, full navigation intended */}
         <a href="/api/auth/signout">Sign out</a>
       </header>
       <main>{children}</main>
